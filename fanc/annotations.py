@@ -1688,3 +1688,69 @@ def is_allowed_to_post(segid: int,
         return False
 
     return True
+
+
+def is_allowed_to_delete(segid: int,
+                         annotation: str,
+                         table_name: str = default_table,
+                         raise_errors: bool = True) -> bool:
+    """
+    Determine whether a particular annotation may be deleted from a segment
+    without breaking the annotation hierarchy.
+
+    This is the counterpart of rule 2 in `is_allowed_to_post()`: in tables
+    that use paired annotations, an annotation pair can only be posted if its
+    annotation_class (stored in the `tag2` column) is already an annotation
+    (stored in the `tag` column) on the segment. Deleting that parent
+    annotation would leave the child annotation pair without its parent, so
+    deletion is not allowed while any other annotation on the segment uses
+    `annotation` as its annotation_class. For example, "motor neuron" may not
+    be deleted from a segment that also has the annotation pair
+    ("motor neuron", "neck motor neuron"). Delete the child annotations first.
+
+    Tables that do not use a hierarchy of paired annotations have no such
+    constraint, so deletion is always allowed for them.
+
+    Parameters
+    ----------
+    segid : int
+        The segment ID to delete the annotation from.
+    annotation : str
+        The annotation (the value in the `tag` column) to be deleted.
+    table_name : str
+        The name of the table to delete the annotation from.
+    raise_errors : bool
+        If True, raise a ValueError with an informative message instead of
+        returning False.
+
+    Returns
+    -------
+    bool
+    - True: Deleting the annotation would not orphan any other annotation.
+    - False: Some other annotation on the segment uses `annotation` as its
+      annotation_class, so it may not be deleted. If `raise_errors` is True,
+      a ValueError is raised instead of returning False.
+    """
+    if not isinstance(rules_governing_tables.get(table_name, None), dict):
+        return True
+
+    existing_annos = lookup.annotations(segid, source_tables=table_name,
+                                        return_details=True)
+
+    # If the segment has this annotation more than once (for instance under
+    # two different annotation classes), deleting one copy leaves the other
+    # copy in place as a parent, so no child annotation would be orphaned.
+    if (existing_annos.tag == annotation).sum() > 1:
+        return True
+
+    child_annos = existing_annos.loc[existing_annos.tag2 == annotation]
+    if child_annos.empty:
+        return True
+    if raise_errors:
+        child_pairs = ', '.join(f'"{child.tag2}: {child.tag}"'
+                                for child in child_annos.itertuples())
+        raise ValueError(f'Annotation "{annotation}" on segment {segid} may'
+                         ' not be deleted because it is the parent of these'
+                         f' annotations on the same segment: {child_pairs}.'
+                         ' Delete those annotations first. ' + help_msg)
+    return False

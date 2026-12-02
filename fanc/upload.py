@@ -295,6 +295,12 @@ def delete_annotation(segid: int,
     Delete an annotation from a CAVE table. The user requesting the
     deletion must be the same user who made the annotation.
 
+    An annotation that is the parent (annotation class) of another annotation
+    on the same segment may not be deleted until that other annotation has
+    been deleted. For example, "motor neuron" may not be deleted while the
+    segment still has the annotation pair ("motor neuron", "neck motor
+    neuron"). See `annotations.is_allowed_to_delete()`.
+
     Arguments
     ---------
     segid: int
@@ -346,6 +352,9 @@ def delete_annotation(segid: int,
             assert lookup.segid_from_pt(anno_raw['pt_position']) == segid
             assert anno_returned in [anno_raw.get('proofread', -1),
                                      anno_raw.get('tag', -1)]
+            annotations.is_allowed_to_delete(segid, annotation,
+                                             table_name=table_name,
+                                             raise_errors=True)
             client.annotation.delete_annotation(table_name, match['id'])
             return (table_name,
                     match['id'],

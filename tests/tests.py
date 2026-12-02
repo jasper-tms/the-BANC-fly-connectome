@@ -87,6 +87,51 @@ def test_annotations():
     assert not fanc.annotations.is_valid_annotation('n mjr mrg rrrs', table_name=table, raise_errors=False)
 
 
+def test_is_allowed_to_delete():
+    """
+    Check that parent annotations can't be deleted while a child annotation
+    remains on the same segment. Uses mocked annotations so that no CAVE
+    queries are made.
+    """
+    from unittest import mock
+
+    segid = 1
+    table = 'cell_info'
+    existing_annotations = pd.DataFrame({
+        'tag2': ['primary class', 'motor neuron', 'neuron identity'],
+        'tag': ['motor neuron', 'neck motor neuron', 'foo'],
+    })
+
+    def is_allowed(annotation, existing_annotations, table_name=table,
+                   raise_errors=False):
+        with mock.patch.object(fanc.lookup, 'annotations',
+                               return_value=existing_annotations):
+            return fanc.annotations.is_allowed_to_delete(
+                segid, annotation, table_name=table_name,
+                raise_errors=raise_errors)
+
+    print('fanc.annotations: Test is_allowed_to_delete')
+    # A parent of another annotation on the segment can't be deleted
+    assert not is_allowed('motor neuron', existing_annotations)
+    try:
+        is_allowed('motor neuron', existing_annotations, raise_errors=True)
+        assert False
+    except ValueError as e:
+        assert 'motor neuron: neck motor neuron' in str(e)
+    # Annotations that aren't a parent of anything can be deleted
+    assert is_allowed('neck motor neuron', existing_annotations)
+    assert is_allowed('foo', existing_annotations)
+    # Once the child is gone, the parent can be deleted
+    assert is_allowed('motor neuron', existing_annotations.iloc[[0, 2]])
+    # If the parent annotation is present twice, deleting one copy is fine
+    duplicated_parent = pd.concat([existing_annotations, pd.DataFrame({
+        'tag2': ['some other class'], 'tag': ['motor neuron']})])
+    assert is_allowed('motor neuron', duplicated_parent)
+    # Tables without an annotation hierarchy have no deletion constraint
+    assert is_allowed('motor neuron', existing_annotations,
+                      table_name='proofreading_notes')
+
+
 def test_false():
     assert 0 == 1
 
@@ -96,5 +141,7 @@ if __name__ == '__main__':
 #    print('test_lookup: PASS')
     test_annotations()
     print('test_annotations: PASS')
+    test_is_allowed_to_delete()
+    print('test_is_allowed_to_delete: PASS')
     print('All tests passed')
 
