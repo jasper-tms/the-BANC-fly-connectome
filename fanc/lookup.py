@@ -61,6 +61,10 @@ def proofreading_status(segids: int or list[int],
 
     Returns
     -------
+    If segids is an int, one of the values described below. If segids is
+    iterable, a list containing one of these values for each given segment ID,
+    in the same order (so repeated IDs give repeated entries).
+
     None: The given segment ID has not been marked as proofread in any of the
       given tables.
     str: The name of the proofreading table in which the segment is marked as
@@ -86,7 +90,10 @@ def proofreading_status(segids: int or list[int],
     if isinstance(source_tables, str):
         source_tables = [source_tables]
 
-    results = pd.Series(index=segids, data=None, dtype=object)
+    # Index by unique IDs so that duplicates in segids don't break the
+    # lookups below, then index by segids when returning so that the output
+    # has one entry per given ID, in order, with duplicates repeated.
+    results = pd.Series(index=set(segids), data=None, dtype=object)
     for table_name in source_tables[::-1]:
         table = client.materialize.live_live_query(table_name, timestamp,
                                                    allow_missing_lookups=allow_missing_lookups)
