@@ -151,12 +151,22 @@ def cells_annotated_with(tags: str or list[str],
       a list of multiple tags.
       Any tag that starts with 'not ' or 'NOT ' will be moved
       to exclude_tags (see below).
+      A tag may contain `*` wildcards, each of which matches any sequence of
+      characters (including none). A tag containing a wildcard is satisfied
+      by a cell having ANY of the tags that match it. For example,
+      'neck connective* and sensory neuron' finds cells annotated with
+      'sensory neuron' plus any of 'neck connective',
+      'neck connective (left)', or 'neck connective (right)'.
+      A KeyError is raised if any tag (or wildcard pattern) matches no tag
+      present in the annotation tables, to catch typos.
 
     exclude_tags: str or list of str, default None
       The tag(s) to exclude from the query. If multiple are provided,
       only cells with NONE of the exclude_tags will be returned.
       You may also specify exclude_tags by putting 'not {tag}' or
       'NOT {tag}' in the `tags` argument above.
+      Wildcards work here too: cells having ANY tag that matches a wildcard
+      pattern are excluded.
 
     source_tables: str OR list of str OR list of 2-tuple of str
       str OR list of str:
@@ -204,24 +214,45 @@ def cells_annotated_with(tags: str or list[str],
     annos = all_annotations(source_tables=source_tables,
                             timestamp=timestamp,
                             group_by_segid=False)
-    is_invalid = [tag not in annos.tag.unique() for tag in tags]
-    if any(is_invalid):
-        raise KeyError('Check your spelling – the following tags are not'
-                       ' present at all in the annotation tables:'
-                       f' {np.array(tags)[is_invalid].tolist()}')
-    is_invalid = [tag not in annos.tag.unique() for tag in exclude_tags]
-    if any(is_invalid):
-        raise KeyError('Check your spelling – the following tags are not'
-                       ' present at all in the annotation tables:'
-                       f' {np.array(exclude_tags)[is_invalid].tolist()}')
+    existing_tags = set(annos.tag.dropna().unique())
 
-    annos_grouped = annos.groupby('pt_root_id')['tag'].apply(list)
-    do_tags_match = lambda x: (all([tag in x for tag in tags]) and
-                               all([tag not in x for tag in exclude_tags]))
+    def tags_matching(search_term):
+        """
+        Return the set of existing tags that `search_term` refers to: the tag
+        itself if `search_term` has no `*`, or otherwise every tag that matches
+        `search_term` with each `*` standing for any sequence of characters.
+        """
+        if '*' not in search_term:
+            return {search_term} & existing_tags
+        pattern = re.compile('.*'.join(re.escape(piece)
+                                       for piece in search_term.split('*')),
+                             re.DOTALL)
+        return {tag for tag in existing_tags
+                if isinstance(tag, str) and pattern.fullmatch(tag)}
+
+    # Each search term becomes the set of existing tags it refers to
+    tag_sets = [tags_matching(tag) for tag in tags]
+    exclude_tag_sets = [tags_matching(tag) for tag in exclude_tags]
+    for search_terms, matched_tag_sets in [(tags, tag_sets),
+                                           (exclude_tags, exclude_tag_sets)]:
+        unmatched_terms = [term for term, matched_tags
+                           in zip(search_terms, matched_tag_sets)
+                           if not matched_tags]
+        if unmatched_terms:
+            raise KeyError('Check your spelling – the following tags are not'
+                           ' present at all in the annotation tables:'
+                           f' {unmatched_terms}')
+    all_exclude_tags = set().union(*exclude_tag_sets)
+
+    annos_grouped = annos.groupby('pt_root_id')['tag'].apply(set)
+    do_tags_match = lambda cell_tags: (
+        all(cell_tags & matched_tags for matched_tags in tag_sets)
+        and not cell_tags & all_exclude_tags
+    )
     matching_segids = annos_grouped.index[annos_grouped.apply(do_tags_match)]
     matching_segids = matching_segids.to_list()
     if len(matching_segids) == 0 and raise_not_found:
-        if exclude_tags is None:
+        if not exclude_tags:
             raise LookupError(f'Found no objects annotated with all of: {tags}')
         raise LookupError(f'Found no objects annotated with all of: {tags}'
                           f' and none of: {exclude_tags}')
@@ -229,8 +260,9 @@ def cells_annotated_with(tags: str or list[str],
     if return_as == 'list':
         return matching_segids
     # else, return_as == 'url'
+    all_include_tags = set().union(*tag_sets)
     points = annos.loc[annos.pt_root_id.isin(matching_segids) &
-                       annos.tag.isin(tags)].groupby('pt_root_id')['pt_position'].apply(lambda x: list(x)[0])
+                       annos.tag.isin(list(all_include_tags))].groupby('pt_root_id')['pt_position'].apply(lambda x: list(x)[0])
     return statebuilder.render_scene(neurons=matching_segids,
                                      annotations={'name': 'annotation points',
                                                   'type': 'points',
