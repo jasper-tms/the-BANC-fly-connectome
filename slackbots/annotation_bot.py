@@ -44,12 +44,17 @@ using a utility like `screen`.
 import os
 import sys
 import json
+import logging
 import re
+import ssl
 from datetime import datetime, timezone
 from typing import Union
 
+import requests
+import urllib3
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
+from slack_sdk.socket_mode.builtin import connection as slack_connection
 
 import banc
 banc.use_auth_token_key('banc_service_account')
@@ -94,6 +99,55 @@ def load_environment_variables_from_file(filename='.env.slack'):
 
 load_environment_variables_from_file()
 
+# --- Reliability workarounds ---
+# Print the time with every logged message
+logging.basicConfig(format='%(asctime)s %(levelname)s %(name)s: %(message)s',
+                    force=True)
+
+# Python versions before 3.14.11 leave an old error behind on the thread that
+# receives Slack messages when a connection drops, which then makes every new
+# connection fail with a BrokenPipeError until the bot is restarted. Creating
+# a throwaway encryption object clears the old error. This can be removed once
+# slack_sdk includes https://github.com/slackapi/python-slack-sdk/pull/2286
+original_run_until_completion = slack_connection.Connection.run_until_completion
+
+
+def run_until_completion_after_clearing_errors(self, state):
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).wrap_bio(
+        ssl.MemoryBIO(), ssl.MemoryBIO(), server_side=True)
+    return original_run_until_completion(self, state)
+
+
+slack_connection.Connection.run_until_completion = run_until_completion_after_clearing_errors
+
+# By default, requests to CAVE wait forever for a response, so a request that
+# hangs means the user never gets a reply. Limit how long to wait, in seconds,
+# to connect and then to receive data.
+request_time_limits = (30, 300)
+original_send = requests.adapters.HTTPAdapter.send
+original_increment = urllib3.util.retry.Retry.increment
+
+
+def send_with_time_limits(self, request, **kwargs):
+    if kwargs.get('timeout') is None:
+        kwargs['timeout'] = request_time_limits
+    return original_send(self, request, **kwargs)
+
+
+def increment_unless_timed_out(self, method=None, url=None, response=None,
+                               error=None, *args, **kwargs):
+    # Don't resend a request that timed out while waiting for a response,
+    # because an upload may have succeeded and would then be made twice.
+    if isinstance(error, urllib3.exceptions.ReadTimeoutError):
+        raise error
+    return original_increment(self, method, url, response, error, *args, **kwargs)
+
+
+requests.adapters.HTTPAdapter.send = send_with_time_limits
+urllib3.util.retry.Retry.increment = increment_unless_timed_out
+# --- End of reliability workarounds ---
+
+
 # Setup
 verbosity = 2
 convert_given_point_to_anchor_point = False
@@ -107,6 +161,8 @@ with open('slack_user_permissions.json', 'r') as f:
 
 app = App(token=os.environ['SLACK_TOKEN_BANC_BOT'],
           signing_secret=os.environ['SLACK_SIGNING_SECRET_BANC_BOT'])
+# Log each time the connection to Slack closes and reopens
+app.logger.setLevel(logging.INFO)
 handler = SocketModeHandler(app, os.environ['SLACK_TOKEN_BANC_BOT_WEBSOCKETS'])
 
 
@@ -263,6 +319,10 @@ def process_message(message: str,
             return msg + ":\n```" + str(todos)[1:-1] + "```"
         import random
         return msg + ". Here are 5:\n```" + str(random.sample(todos, 5))[1:-1] + "```"
+
+    if message.strip().lower() == 'help':
+        # Answer this before contacting CAVE so that it works during outages
+        return show_help()
 
     try:
         caveclient.materialize.version = caveclient.materialize.most_recent_version()
