@@ -197,8 +197,11 @@ def direct_message(message, say, client):
     if message.get('thread_ts', None):
         # Skip if this message has a reply already
         return
-    if 'bot_id' in message:
-        # Skip if this message was posted by another bot
+    is_health_check = message.get('text', '').strip().lower() == 'health check'
+    if 'bot_id' in message and not is_health_check:
+        # Skip if this message was posted by another bot. The daily check that
+        # this bot is live (see scheduled-tasks/) is posted through a Slack app,
+        # which makes it look like it comes from a bot.
         return
 
     if verbosity >= 2:
@@ -248,6 +251,9 @@ def process_message(message: str,
         triggered, or to describe an error that was encountered when
         processing their message.
     """
+    if message.strip().lower() == 'health check':
+        return 'I am live and answering messages.'
+
     while '  ' in message:
         message = message.replace('  ', ' ')
     # Some symbols and special characters get converted strangely on

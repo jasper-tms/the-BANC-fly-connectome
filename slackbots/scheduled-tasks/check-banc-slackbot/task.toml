@@ -1,0 +1,6 @@
+# This task's defaults, which a machine can override. The format is described in
+# the scheduled-tasks skill
+# (https://github.com/jasper-tms/shell-configs/tree/main/claude/skills/scheduled-tasks).
+
+every_days = 1
+script = 'check_slackbot.py'
