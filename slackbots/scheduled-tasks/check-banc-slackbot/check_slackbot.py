@@ -8,7 +8,8 @@ and may restart the bot, then checks again. See the README.md next to this file.
 
 This is a task for the scheduled-tasks skill
 (https://github.com/jasper-tms/shell-configs/tree/main/claude/skills/scheduled-tasks),
-whose `run_task.py` sets the environment variables used here.
+whose `run_task.py` sets the environment variables used here. Those that this
+machine must provide are described in task.toml.
 
 With `--check-only`, never launch the agent.
 """
@@ -19,7 +20,6 @@ import pathlib
 import subprocess
 import sys
 import time
-import tomllib
 import urllib.parse
 import urllib.request
 
@@ -31,7 +31,6 @@ SECONDS_BETWEEN_TRIES = 60
 
 TASK_DIRECTORY = pathlib.Path(__file__).resolve().parent
 REPORT_FILE = pathlib.Path(os.environ['TASK_REPORT_FILE'])
-SETTINGS_FILE = pathlib.Path(os.environ['TASK_STATE_DIRECTORY']) / 'settings.toml'
 
 
 def call_slack(method: str, token: str, **arguments) -> dict:
@@ -63,22 +62,17 @@ def call_slack(method: str, token: str, **arguments) -> dict:
     return result
 
 
-def find_problem(settings: dict) -> str | None:
+def find_problem() -> str | None:
     """
     Send the bot 'health check' and wait for its answer.
-
-    Parameters
-    ----------
-    settings : dict
-        The contents of settings.toml.
 
     Returns
     -------
     str or None
         What is wrong, or None if the bot answered as expected.
     """
-    token = settings['slack_user_token']
-    channel = settings['conversation_id']
+    token = os.environ['SLACK_USER_TOKEN']
+    channel = os.environ['SLACK_CONVERSATION_ID']
     sent = call_slack('chat.postMessage', token, channel=channel, text='health check')
     print('Sent "health check" at', sent['ts'])
 
@@ -126,14 +120,12 @@ def main() -> None:
     """
     Check the bot, have an agent troubleshoot it if needed, and report.
     """
-    settings = tomllib.loads(SETTINGS_FILE.read_text())
-
     # Try twice, so that a passing glitch does not cause a restart.
-    problem = find_problem(settings)
+    problem = find_problem()
     if problem:
         print('First try:', problem)
         time.sleep(SECONDS_BETWEEN_TRIES)
-        problem = find_problem(settings)
+        problem = find_problem()
     if not problem:
         write_report('quiet', f'The {BOT_NAME} bot answers on Slack')
         return
@@ -144,18 +136,21 @@ def main() -> None:
 
     prompt = '\n\n'.join([
         f'The {BOT_NAME} annotation bot on Slack is not working: {problem}.',
-        (TASK_DIRECTORY / 'TROUBLESHOOTING.md').read_text(),
-        '# Where this bot runs\n\n' + settings['server_notes']])
+        f"It runs on the server that you reach with `ssh {os.environ['BOT_SERVER']}`.",
+        (TASK_DIRECTORY / 'TROUBLESHOOTING.md').read_text()])
+    # The agent does not need to post on Slack.
+    environment = {name: value for name, value in os.environ.items()
+                   if name != 'SLACK_USER_TOKEN'}
     # Its output is only a log. A failed agent shows in the check that follows.
     agent = subprocess.run(
         [os.environ['RUN_HEADLESS_CLAUDE'], '--directory', TASK_DIRECTORY,
          '--attempts', '2'],
-        input=prompt, text=True)
+        input=prompt, text=True, env=environment)
     agent_report = REPORT_FILE.read_text() if REPORT_FILE.exists() else (
         f'The agent wrote no report (exit code {agent.returncode}).')
 
     # Do not take the agent's word for it.
-    remaining_problem = find_problem(settings)
+    remaining_problem = find_problem()
     if remaining_problem:
         status = 'attention'
         headline = f'The {BOT_NAME} bot is down and could not be fixed'

@@ -4,11 +4,15 @@ These are the instructions for the agent that `check_slackbot.py` launches when
 the bot does not answer. The bot is `slackbots/annotation_bot.py`. It connects
 out to Slack (Socket Mode), so it has no address or port of its own to test.
 
+`~/bot-admin/README.md` on the server says how the bot runs there, where its log
+is and how to restart it. The server also runs a similar bot, and other people
+use it. Leave everything but this bot alone.
+
 ## What you may do
 
 - Read anything on the server that helps to explain the failure, such as
   processes, logs, disk space and memory, but no tokens or passwords.
-- Restart this bot, with the restart command given below.
+- Restart this bot, with the command in that README.
 
 Do nothing else that changes the server, even if it would fix the bot. Do not
 edit files, pull or reset the repository (it may hold uncommitted work), install
@@ -31,8 +35,9 @@ status `attention`.
 
 ## Steps
 
-1. Connect over ssh with `-o BatchMode=yes -o ConnectTimeout=15`. If the server
-   cannot be reached, try again after a few minutes, then report that and stop.
+1. Connect over ssh with `-o BatchMode=yes -o ConnectTimeout=15`, and read that
+   README. If the server cannot be reached, try again after a few minutes, then
+   report that and stop.
 2. Find out what happened: read the end of the log, and check whether the bot's
    process is running and since when, when the server last booted, and whether
    the disk or memory is full.
@@ -41,7 +46,8 @@ status `attention`.
 4. If it is not running, or is running but stuck, restart it, once. If it keeps
    crashing with the same error, a restart will not help: report the error.
 5. After 60 seconds, check that exactly one copy of it is running and that its
-   log shows a new connection. With two copies, Slack may send each message to
+   log shows a new connection. Count only this bot's `python3` process, not the
+   `screen` and `bash` around it. With two copies, Slack may send each message to
    either one.
 6. If it still does not work, find out why, but do not keep restarting it.
 

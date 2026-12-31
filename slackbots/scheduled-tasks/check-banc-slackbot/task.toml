@@ -4,3 +4,22 @@
 
 every_days = 1
 script = 'check_slackbot.py'
+
+[environment]
+SLACK_USER_TOKEN = '''
+The token of a real user, since the bot ignores other bots. Make a separate Slack
+app for it, because the bot also ignores what its own app posts:
+1. At https://api.slack.com/apps, create an app from scratch in the BANC bot's
+   workspace.
+2. In OAuth & Permissions > Scopes > User Token Scopes (not Bot Token Scopes), add
+   chat:write and im:history.
+3. Install the app to the workspace and copy the User OAuth Token (xoxp-...).
+'''
+SLACK_CONVERSATION_ID = '''
+Log in to https://app.slack.com in a browser as the same user, and open the direct
+messages with the BANC bot. It is the last part of the address (D...).
+'''
+BOT_SERVER = '''
+What to write after `ssh` to log in to the server that the BANC bot runs on,
+without a password. If you do not know the server, ask the bot's maintainer.
+'''
